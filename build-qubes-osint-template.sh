@@ -27,8 +27,6 @@ GH_HOST="github."
 GH_HOST+="com"
 BRAVE_HOST="brave-browser-rpm-release.s3.brave."
 BRAVE_HOST+="com"
-MALTEGO_HOST="downloads.maltego."
-MALTEGO_HOST+="com"
 
 # Helper to fetch latest GitHub release asset URL without API rate limits
 get_gh_asset() {
@@ -49,7 +47,7 @@ get_gh_asset() {
 }
 
 echo "============================================================"
-echo "[1/9] Debloating XFCE & Masking Non-OSINT Background Services"
+echo "[1/8] Debloating XFCE & Masking Non-OSINT Background Services"
 echo "============================================================"
 dnf remove -y \
     libreoffice\* \
@@ -81,7 +79,7 @@ for svc in "${SYS_SERVICES[@]}"; do
 done
 
 echo "============================================================"
-echo "[2/9] Enforcing OPSEC Timezone (UTC) & Firefox Hardening"
+echo "[2/8] Enforcing OPSEC Timezone (UTC) & Firefox Hardening"
 echo "============================================================"
 # Normalize timezone to UTC to prevent JS Intl.DateTimeFormat() timezone leaks
 ln -sf /usr/share/zoneinfo/UTC /etc/localtime
@@ -115,7 +113,7 @@ cat << 'FF_POLICY' > /etc/firefox/policies/policies.json
 }
 FF_POLICY
 
-# Lock WebRTC disabled to prevent local/upstream IP leaks
+# Lock WebRTC, Geolocation, & Battery API disabled to prevent fingerprinting/IP leaks
 cat << 'FF_PREF' > /etc/firefox/pref/osint.js
 lockPref("media.peerconnection.enabled", false);
 lockPref("geo.enabled", false);
@@ -123,7 +121,7 @@ lockPref("dom.battery.enabled", false);
 FF_PREF
 
 echo "============================================================"
-echo "[3/9] Configuring Brave Browser Repository & Installing DNF Packages"
+echo "[3/8] Configuring Brave Browser Repository & Installing DNF Packages"
 echo "============================================================"
 rpm --import "https://${BRAVE_HOST}/brave-core.asc" || true
 cat << BRAVE_REPO > /etc/yum.repos.d/brave-browser.repo
@@ -145,67 +143,90 @@ dnf install -y --skip-unavailable \
     whois bind-utils nmap ripgrep \
     yt-dlp ffmpeg httrack tesseract tesseract-langpack-eng translate-shell \
     perl-Image-ExifTool mat2 sqlitebrowser \
-    java-latest-openjdk java-latest-openjdk-devel \
     nss atk at-spi2-atk cups-libs libdrm libXcomposite libXdamage libXrandr mesa-libgbm pango alsa-lib
 
 echo "============================================================"
-echo "[4/9] Creating Isolated Python 3.12 OSINT Environment (/opt/uv-tools)"
+echo "[4/8] Creating Isolated Python 3.12 OSINT Environment (/opt/uv-tools)"
 echo "============================================================"
 mkdir -p /opt/uv-tools "$PLAYWRIGHT_BROWSERS_PATH"
 rm -rf "$OSINT_VENV"
 uv python install 3.12
 uv venv --python 3.12 "$OSINT_VENV"
 
-uv pip install --python "${OSINT_VENV}/bin/python" --upgrade \
-    sherlock-project \
-    maigret \
-    holehe \
-    theHarvester \
-    h8mail \
-    osrframework \
-    instaloader \
-    ghunt \
-    stweet \
-    onionsearch \
-    sublist3r \
-    photon \
-    shodan \
-    spiderfoot \
-    gallery-dl \
-    streamlink \
-    metagoofil \
-    auto-archiver \
-    internetarchive \
-    playwright
+PYPI_OSINT_PKGS=(
+    "sherlock-project"
+    "maigret"
+    "holehe"
+    "h8mail"
+    "instaloader"
+    "ghunt"
+    "stweet"
+    "onionsearch"
+    "sublist3r"
+    "shodan"
+    "gallery-dl"
+    "streamlink"
+    "auto-archiver"
+    "internetarchive"
+    "playwright"
+)
+
+for pkg in "${PYPI_OSINT_PKGS[@]}"; do
+    echo " -> Installing ${pkg}..."
+    uv pip install --python "${OSINT_VENV}/bin/python" --upgrade "$pkg" || echo "[!] Warning: Failed to install ${pkg}"
+done
+
+# Install SpiderFoot from GitHub into /opt/spiderfoot
+rm -rf /opt/spiderfoot
+git clone --depth 1 "https://${GH_HOST}/smicallef/spiderfoot.git" /opt/spiderfoot
+uv pip install --python "${OSINT_VENV}/bin/python" -r /opt/spiderfoot/requirements.txt || true
+sed -i "1s|^#!.*|#!${OSINT_VENV}/bin/python|" /opt/spiderfoot/sf.py
+chmod 0755 /opt/spiderfoot/sf.py
+ln -sf /opt/spiderfoot/sf.py /usr/bin/sf.py
+
+# Install Metagoofil from GitHub into /opt/metagoofil
+rm -rf /opt/metagoofil
+git clone --depth 1 "https://${GH_HOST}/opsdisk/metagoofil.git" /opt/metagoofil
+uv pip install --python "${OSINT_VENV}/bin/python" -r /opt/metagoofil/requirements.txt || true
+sed -i "1s|^#!.*|#!${OSINT_VENV}/bin/python|" /opt/metagoofil/metagoofil.py
+chmod 0755 /opt/metagoofil/metagoofil.py
+ln -sf /opt/metagoofil/metagoofil.py /usr/bin/metagoofil
+
+# Install theHarvester from GitHub into /opt/theHarvester
+rm -rf /opt/theHarvester
+git clone --depth 1 "https://${GH_HOST}/laramies/theHarvester.git" /opt/theHarvester
+uv pip install --python "${OSINT_VENV}/bin/python" -r /opt/theHarvester/requirements.txt || true
+printf '#!/usr/bin/env bash\ncd /opt/theHarvester && exec /opt/uv-tools/osint-venv/bin/python /opt/theHarvester/theHarvester.py "$@"\n' > /usr/bin/theHarvester
+chmod 0755 /usr/bin/theHarvester
+
+# Install Photon from GitHub into /opt/photon
+rm -rf /opt/photon
+git clone --depth 1 "https://${GH_HOST}/s0md3v/Photon.git" /opt/photon
+uv pip install --python "${OSINT_VENV}/bin/python" -r /opt/photon/requirements.txt || true
+sed -i "1s|^#!.*|#!${OSINT_VENV}/bin/python|" /opt/photon/photon.py
+chmod 0755 /opt/photon/photon.py
+ln -sf /opt/photon/photon.py /usr/bin/photon
 
 # Install headless Chromium into global /opt/playwright-browsers
 TMPDIR=/var/tmp "${OSINT_VENV}/bin/playwright" install chromium
 
-chmod -R a+rX /opt/uv-tools /opt/uv-python "$PLAYWRIGHT_BROWSERS_PATH"
+chmod -R a+rX /opt/uv-tools /opt/uv-python "$PLAYWRIGHT_BROWSERS_PATH" \
+    /opt/spiderfoot /opt/metagoofil /opt/theHarvester /opt/photon
 
 # Symlink all Python OSINT entrypoints into /usr/bin
 OSINT_BINS=(
     "sherlock"
     "maigret"
     "holehe"
-    "theHarvester"
     "h8mail"
-    "usufy"
-    "mailfy"
-    "phonefy"
-    "domainfy"
-    "searchfy"
     "instaloader"
     "ghunt"
     "stweet"
     "onionsearch"
     "sublist3r"
-    "photon"
     "shodan"
-    "sf.py"
     "gallery-dl"
     "streamlink"
-    "metagoofil"
     "auto-archiver"
     "ia"
 )
@@ -216,62 +237,26 @@ for bin in "${OSINT_BINS[@]}"; do
     fi
 done
 
-# Wrap playwright so PLAYWRIGHT_BROWSERS_PATH is always exported in AppVMs
 printf '#!/usr/bin/env bash\nexport PLAYWRIGHT_BROWSERS_PATH="/opt/playwright-browsers"\nexec /opt/uv-tools/osint-venv/bin/playwright "$@"\n' > /usr/bin/playwright
 chmod 0755 /usr/bin/playwright
-
-# Persist PLAYWRIGHT_BROWSERS_PATH system-wide
 grep -q "PLAYWRIGHT_BROWSERS_PATH" /etc/environment 2>/dev/null || echo 'PLAYWRIGHT_BROWSERS_PATH="/opt/playwright-browsers"' >> /etc/environment
 
 echo "============================================================"
-echo "[5/9] Installing Maltego CE (/opt/maltego)"
-echo "============================================================"
-# Resolve latest Maltego Linux .deb or .tgz from Maltego download portal
-MALTEGO_PAGE=$(curl -sL "https://${MALTEGO_HOST}/maltego-v4/linux/" || true)
-MALTEGO_TGZ=$(echo "$MALTEGO_PAGE" | grep -oE 'Maltego\.v[0-9.]+\.linux\.zip' | sort -V | tail -n 1 || true)
-
-if [ -n "$MALTEGO_TGZ" ]; then
-    echo " -> Downloading ${MALTEGO_TGZ}..."
-    wget -q --show-progress "https://${MALTEGO_HOST}/maltego-v4/linux/${MALTEGO_TGZ}" -O /var/tmp/maltego.zip
-    rm -rf /opt/maltego
-    unzip -q /var/tmp/maltego.zip -d /opt/
-    mv /opt/maltego_* /opt/maltego
-    rm -f /var/tmp/maltego.zip
-
-    ln -sf /opt/maltego/bin/maltego /usr/bin/maltego
-    cat << 'MALTEGO_DESKTOP' > /usr/share/applications/maltego.desktop
-[Desktop Entry]
-Name=Maltego
-Comment=Interactive Data Mining and Link Analysis Tool
-Exec=/opt/maltego/bin/maltego
-Icon=/opt/maltego/icon.png
-Terminal=false
-Type=Application
-Categories=Development;Security;
-StartupWMClass=Maltego
-MALTEGO_DESKTOP
-else
-    echo "[!] Warning: Could not auto-resolve Maltego ZIP filename; skipping Maltego."
-fi
-
-echo "============================================================"
-echo "[6/9] Installing Go OSINT Binaries into /usr/bin (subfinder, amass, gowitness)"
+echo "[5/8] Installing Go OSINT Binaries into /usr/bin"
 echo "============================================================"
 export GOPATH="/var/tmp/go-build"
 export GOMODCACHE="/var/tmp/go-mod"
 export GOBIN="/usr/bin"
 mkdir -p "$GOPATH" "$GOMODCACHE"
 
-go install -v https://github.com || echo "[!] Warning: subfinder build failed"
-go install -v https://github.com || echo "[!] Warning: amass build failed"
-go install -v https://github.com || echo "[!] Warning: gowitness build failed"
+go install -v "${GH_HOST}/projectdiscovery/subfinder/v2/cmd/subfinder@latest" || echo "[!] Warning: subfinder build failed"
+go install -v "${GH_HOST}/owasp-amass/amass/v4/...@master" || echo "[!] Warning: amass build failed"
+go install -v "${GH_HOST}/sensepost/gowitness@latest" || echo "[!] Warning: gowitness build failed"
 
 rm -rf "$GOPATH" "$GOMODCACHE"
-
 echo "============================================================"
-echo "[7/9] Installing PhoneInfoga & Monolith into /usr/bin"
+echo "[6/8] Installing PhoneInfoga & Monolith into /usr/bin"
 echo "============================================================"
-# PhoneInfoga (Linux x86_64 release tarball)
 PI_URL=$(get_gh_asset "sundowndev/phoneinfoga" 'Linux_x86_64\.tar\.gz$')
 if [ -n "$PI_URL" ]; then
     wget -q --show-progress "$PI_URL" -O /var/tmp/phoneinfoga.tar.gz
@@ -281,23 +266,19 @@ if [ -n "$PI_URL" ]; then
     rm -f /var/tmp/phoneinfoga.tar.gz
 fi
 
-# Monolith (Single-file HTML asset bundler)
-MONO_URL=$(get_gh_asset "Y2Z/monolith" 'x86_64-unknown-linux-gnu')
+MONO_URL=$(get_gh_asset "Y2Z/monolith" 'monolith.*linux.*x86_64')
 if [ -n "$MONO_URL" ]; then
-wget -q --show-progress "$MONO_URL" -O /usr/bin/monolith
-chmod 0755 /usr/bin/monolith
+    wget -q --show-progress "$MONO_URL" -O /usr/bin/monolith
+    chmod 0755 /usr/bin/monolith
 fi
 echo "============================================================"
-echo "[8/9] Creating Default VPN Proxy Skeleton Directories"
+echo "[7/8] Creating Default VPN Skeleton Directories"
 echo "============================================================"
-
-# Ensure /etc/skel has VPN directory structure ready if needed, though /rw/config is used at runtime
 mkdir -p /etc/wireguard /etc/openvpn/client
 echo "============================================================"
-echo "[9/9] Finalizing Permissions, Desktop Database, & Flushing Disk"
+echo "[8/8] Finalizing Permissions, Desktop Database, & Flushing Disk"
 echo "============================================================"
 chown -R root:root /opt
-chmod 0755 /usr/bin/* 2>/dev/null || true
 update-desktop-database /usr/share/applications/ || true
 dnf clean all
 sync
